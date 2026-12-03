@@ -71,6 +71,11 @@ uint32_t read32(const std::vector<uint8_t>& bytes, size_t offset) {
         (static_cast<uint32_t>(bytes[offset + 3]) << 24);
 }
 
+uint64_t read64(const std::vector<uint8_t>& bytes, size_t offset) {
+    return static_cast<uint64_t>(read32(bytes, offset)) |
+        (static_cast<uint64_t>(read32(bytes, offset + 4)) << 32);
+}
+
 float readSample(const std::vector<uint8_t>& bytes, size_t offset, uint16_t format, uint16_t bits) {
     if (format == 3 && bits == 32) {
         const uint32_t bitsValue = read32(bytes, offset);
@@ -119,55 +124,94 @@ bool loadWav(const std::wstring& path, SampleData& sample, std::wstring& error) 
     }
     const auto length = input.tellg();
     if (length < 12 || length > static_cast<std::streamoff>(2ull * 1024 * 1024 * 1024)) {
-        error = L"Некорректный размер WAV-файла.";
+        error = L"Некорректный размер WAV-файла: " + std::to_wstring(static_cast<long long>(length)) + L" байт.";
         return false;
     }
     std::vector<uint8_t> bytes(static_cast<size_t>(length));
     input.seekg(0);
     input.read(reinterpret_cast<char*>(bytes.data()), length);
-    if (!input || std::memcmp(bytes.data(), "RIFF", 4) != 0 ||
-        std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
-        error = L"Файл не является RIFF/WAVE.";
+    const bool riff = std::memcmp(bytes.data(), "RIFF", 4) == 0;
+    const bool rf64 = std::memcmp(bytes.data(), "RF64", 4) == 0;
+    if (!input || (!riff && !rf64) || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
+        error = L"Файл не является RIFF/RF64 WAVE. Проверьте, что это действительно WAV.";
         return false;
     }
 
     uint16_t format = 0;
     uint16_t channels = 0;
     uint16_t bits = 0;
+    uint16_t blockAlign = 0;
     uint32_t sampleRate = 0;
+    uint64_t rf64DataSize = 0;
     size_t dataOffset = 0;
     size_t dataSize = 0;
     size_t offset = 12;
     while (offset + 8 <= bytes.size()) {
-        const uint32_t chunkSize = read32(bytes, offset + 4);
-        if (chunkSize > bytes.size() - offset - 8) {
-            error = L"Повреждён блок данных WAV.";
-            return false;
-        }
+        const uint32_t declaredSize = read32(bytes, offset + 4);
         const size_t body = offset + 8;
-        if (std::memcmp(bytes.data() + offset, "fmt ", 4) == 0 && chunkSize >= 16) {
+        const size_t available = bytes.size() - body;
+        if (std::memcmp(bytes.data() + offset, "ds64", 4) == 0 && declaredSize >= 24 && available >= 24) {
+            rf64DataSize = read64(bytes, body + 8);
+        } else if (std::memcmp(bytes.data() + offset, "fmt ", 4) == 0) {
+            if (declaredSize < 16 || available < 16) {
+                error = L"Блок fmt слишком короткий: " + std::to_wstring(declaredSize) + L" байт.";
+                return false;
+            }
             format = read16(bytes, body);
             channels = read16(bytes, body + 2);
             sampleRate = read32(bytes, body + 4);
+            blockAlign = read16(bytes, body + 12);
             bits = read16(bytes, body + 14);
-            if (format == 0xfffe && chunkSize >= 40)
+            if (format == 0xfffe && declaredSize >= 40 && available >= 40)
                 format = read16(bytes, body + 24);
         } else if (std::memcmp(bytes.data() + offset, "data", 4) == 0) {
             dataOffset = body;
-            dataSize = chunkSize;
+            uint64_t actualSize = declaredSize == 0xffffffff && rf64 ? rf64DataSize : declaredSize;
+            if (actualSize == 0 || actualSize > available)
+                actualSize = available;
+            dataSize = static_cast<size_t>(actualSize);
+            if (format != 0)
+                break;
         }
-        offset = body + chunkSize + (chunkSize & 1u);
+
+        if (declaredSize > available) {
+            if (format != 0 && dataOffset != 0)
+                break;
+            const std::string chunk(reinterpret_cast<const char*>(bytes.data() + offset), 4);
+            error = L"Повреждён служебный блок " + utf8ToWide(chunk) + L": заявлено " +
+                std::to_wstring(declaredSize) + L" байт, доступно " + std::to_wstring(available) + L".";
+            return false;
+        }
+        const size_t next = body + declaredSize + (declaredSize & 1u);
+        if (next <= offset || next > bytes.size())
+            break;
+        offset = next;
     }
 
+    if (channels == 0 || sampleRate == 0) {
+        error = L"В WAV нет корректного fmt: каналы=" + std::to_wstring(channels) +
+            L", частота=" + std::to_wstring(sampleRate) + L" Гц.";
+        return false;
+    }
+    if (dataOffset == 0 || dataSize == 0) {
+        error = L"В WAV нет аудиоданных (блок data пуст или отсутствует).";
+        return false;
+    }
     const bool supported = (format == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) ||
         (format == 3 && (bits == 32 || bits == 64));
-    if (!supported || channels == 0 || sampleRate == 0 || dataOffset == 0 || dataSize == 0) {
-        error = L"Поддерживаются WAV PCM 8/16/24/32 бит и float 32/64 бит.";
+    if (!supported) {
+        error = L"Неподдерживаемое кодирование WAV: format=" + std::to_wstring(format) +
+            L", bits=" + std::to_wstring(bits) + L". Нужен PCM 8/16/24/32 или float 32/64.";
         return false;
     }
     const size_t bytesPerSample = bits / 8;
-    const size_t frameSize = bytesPerSample * channels;
+    const size_t packedFrameSize = bytesPerSample * channels;
+    const size_t frameSize = blockAlign >= packedFrameSize ? blockAlign : packedFrameSize;
     const size_t frameCount = dataSize / frameSize;
+    if (frameCount == 0) {
+        error = L"Блок data слишком короткий для заданного формата.";
+        return false;
+    }
     const uint16_t outputChannels = channels == 1 ? 1 : 2;
     sample = SampleData {};
     sample.name = wideToUtf8(fs::path(path).filename().wstring());
@@ -175,10 +219,10 @@ bool loadWav(const std::wstring& path, SampleData& sample, std::wstring& error) 
     sample.channels = outputChannels;
     sample.frames.resize(frameCount * outputChannels);
     for (size_t frame = 0; frame < frameCount; ++frame) {
+        const size_t frameOffset = dataOffset + frame * frameSize;
         for (uint16_t channel = 0; channel < outputChannels; ++channel) {
             sample.frames[frame * outputChannels + channel] =
-                readSample(bytes, dataOffset + (frame * channels + channel) * bytesPerSample,
-                           format, bits);
+                readSample(bytes, frameOffset + channel * bytesPerSample, format, bits);
         }
     }
     return true;
@@ -265,6 +309,12 @@ std::shared_ptr<SampleLibrary> loadLibrary(const std::wstring& root,
                 } catch (...) {
                     valid = false;
                 }
+            } else if (token.rfind("rr", 0) == 0) {
+                valid = parseInteger(token.substr(2), 1, 999, mapping.roundRobin);
+            } else if (token.rfind("pan", 0) == 0) {
+                int value = 0;
+                valid = parseInteger(token.substr(3), -100, 100, value);
+                mapping.pan = static_cast<float>(value) / 100.0f;
             } else if (token.rfind("mut", 0) == 0) {
                 valid = parseInteger(token.substr(3), 0, 127, mapping.muteNote);
             } else if (token.rfind("out", 0) == 0) {
@@ -272,10 +322,15 @@ std::shared_ptr<SampleLibrary> loadLibrary(const std::wstring& root,
                 const size_t slash = range.find('/');
                 int first = 0;
                 int second = 0;
-                valid = slash != std::string::npos &&
-                    parseInteger(range.substr(0, slash), 1, kOutputChannels, first) &&
-                    parseInteger(range.substr(slash + 1), 1, kOutputChannels, second) &&
-                    first % 2 == 1 && second == first + 1;
+                if (slash == std::string::npos) {
+                    valid = parseInteger(range, 1, kOutputChannels, first);
+                    mapping.outputChannels = 1;
+                } else {
+                    valid = parseInteger(range.substr(0, slash), 1, kOutputChannels - 1, first) &&
+                        parseInteger(range.substr(slash + 1), 1, kOutputChannels, second) &&
+                        second == first + 1;
+                    mapping.outputChannels = 2;
+                }
                 mapping.outputOffset = first - 1;
             } else {
                 library->warnings.push_back(L"Неизвестный параметр " + utf8ToWide(token) +

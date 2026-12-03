@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,8 +26,11 @@ struct SampleMapping {
     int velocityMin = 0;
     int velocityMax = 127;
     float gain = 0.0f;
+    float pan = 0.0f;
+    int roundRobin = 1;
     int muteNote = 0;
     int outputOffset = 0;
+    int outputChannels = 2;
 };
 
 struct SampleLibrary {
@@ -80,6 +84,8 @@ private:
         uint64_t age = 0;
         int note = 0;
         int outputOffset = 0;
+        int outputChannels = 2;
+        float pan = 0.0f;
         double position = 0.0;
         double sourceRateRatio = 1.0;
         float velocityGain = 1.0f;
@@ -94,6 +100,7 @@ private:
     void handleEvent(const MidiEvent& event);
     void noteOn(int note, int velocity);
     void noteOff(int note, int velocity);
+    void triggerSamples(const SampleLibrary& library, int note, int velocity, bool onRelease);
     void startSample(const SampleMapping& mapping, int note, int velocity, bool oneShot);
     void releaseVoice(Voice& voice, bool fast = false);
     void releaseSustained();
@@ -106,6 +113,7 @@ private:
     Parameters previousParameters_ {};
     std::array<Voice, kMaxVoices> voices_ {};
     std::array<int, 128> noteOffVelocity_ {};
+    std::map<std::array<int, 4>, uint64_t> roundRobinCounters_;
     uint64_t nextVoiceAge_ = 1;
     double pitchBend_ = 0.0;
     double modWheel_ = 0.0;

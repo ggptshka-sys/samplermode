@@ -61,8 +61,6 @@ void SamplerEngine::process(float* const* outputs, int channelCount, int frameCo
 
     size_t eventIndex = 0;
     const float masterGain = decibelsToGain(parameters_.volumeDb);
-    const float leftPan = std::cos((parameters_.pan + 1.0f) * 0.25f * static_cast<float>(kPi));
-    const float rightPan = std::sin((parameters_.pan + 1.0f) * 0.25f * static_cast<float>(kPi));
     const float cutoff = 200.0f * std::pow(100.0f, static_cast<float>(modWheel_));
     const float filterAlpha = 1.0f - std::exp(-2.0f * static_cast<float>(kPi) * cutoff /
                                                static_cast<float>(sampleRate_));
@@ -119,12 +117,20 @@ void SamplerEngine::process(float* const* outputs, int channelCount, int frameCo
             }
 
             const float gain = masterGain * voice.velocityGain * voice.sampleGain * voice.envelope;
-            left *= gain * leftPan;
-            right *= gain * rightPan;
             const int output = voice.outputOffset;
-            if (output + 1 < channelCount && outputs[output] && outputs[output + 1]) {
-                outputs[output][frame] += left;
-                outputs[output + 1][frame] += right;
+            if (voice.outputChannels == 1) {
+                if (output < channelCount && outputs[output])
+                    outputs[output][frame] += (left + right) * 0.5f * gain;
+            } else {
+                const float pan = std::clamp(parameters_.pan + voice.pan, -1.0f, 1.0f);
+                const float leftPan = std::cos((pan + 1.0f) * 0.25f * static_cast<float>(kPi));
+                const float rightPan = std::sin((pan + 1.0f) * 0.25f * static_cast<float>(kPi));
+                left *= gain * leftPan;
+                right *= gain * rightPan;
+                if (output + 1 < channelCount && outputs[output] && outputs[output + 1]) {
+                    outputs[output][frame] += left;
+                    outputs[output + 1][frame] += right;
+                }
             }
 
             voice.position += voice.sourceRateRatio * pitchRatio;
@@ -157,20 +163,8 @@ void SamplerEngine::noteOn(int note, int velocity) {
         return;
     noteOffVelocity_[note] = velocity;
     auto currentLibrary = std::atomic_load(&library_);
-    if (!currentLibrary)
-        return;
-    for (const auto& mapping : currentLibrary->mappings) {
-        if (mapping.onRelease || mapping.note != note || velocity < mapping.velocityMin ||
-            velocity > mapping.velocityMax)
-            continue;
-        if (mapping.muteNote != 0) {
-            for (auto& voice : voices_) {
-                if (voice.active && voice.note == mapping.muteNote)
-                    releaseVoice(voice, true);
-            }
-        }
-        startSample(mapping, note, velocity, false);
-    }
+    if (currentLibrary)
+        triggerSamples(*currentLibrary, note, velocity, false);
 }
 
 void SamplerEngine::noteOff(int note, int velocity) {
@@ -190,14 +184,46 @@ void SamplerEngine::noteOff(int note, int velocity) {
             releaseVoice(voice);
     }
     auto currentLibrary = std::atomic_load(&library_);
-    if (!currentLibrary)
-        return;
-    for (const auto& mapping : currentLibrary->mappings) {
-        if (mapping.onRelease && mapping.note == note &&
-            effectiveVelocity >= mapping.velocityMin && effectiveVelocity <= mapping.velocityMax)
-            startSample(mapping, note, effectiveVelocity, true);
-    }
+    if (currentLibrary)
+        triggerSamples(*currentLibrary, note, effectiveVelocity, true);
     noteOffVelocity_[note] = 0;
+}
+
+void SamplerEngine::triggerSamples(const SampleLibrary& library, int note, int velocity, bool onRelease) {
+    std::map<std::pair<int, int>, std::vector<int>> layers;
+    for (const auto& mapping : library.mappings) {
+        if (mapping.onRelease == onRelease && mapping.note == note &&
+            velocity >= mapping.velocityMin && velocity <= mapping.velocityMax) {
+            auto& roundRobins = layers[{mapping.velocityMin, mapping.velocityMax}];
+            if (std::find(roundRobins.begin(), roundRobins.end(), mapping.roundRobin) == roundRobins.end())
+                roundRobins.push_back(mapping.roundRobin);
+        }
+    }
+
+    for (auto& layer : layers) {
+        auto& roundRobins = layer.second;
+        std::sort(roundRobins.begin(), roundRobins.end());
+        const std::array<int, 4> counterKey {
+            note, onRelease ? 1 : 0, layer.first.first, layer.first.second
+        };
+        auto& counter = roundRobinCounters_[counterKey];
+        const int selectedRoundRobin = roundRobins[counter % roundRobins.size()];
+        ++counter;
+
+        for (const auto& mapping : library.mappings) {
+            if (mapping.onRelease != onRelease || mapping.note != note ||
+                mapping.velocityMin != layer.first.first || mapping.velocityMax != layer.first.second ||
+                mapping.roundRobin != selectedRoundRobin)
+                continue;
+            if (mapping.muteNote != 0) {
+                for (auto& voice : voices_) {
+                    if (voice.active && voice.note == mapping.muteNote)
+                        releaseVoice(voice, true);
+                }
+            }
+            startSample(mapping, note, velocity, onRelease);
+        }
+    }
 }
 
 void SamplerEngine::startSample(const SampleMapping& mapping, int note, int velocity, bool oneShot) {
@@ -210,6 +236,8 @@ void SamplerEngine::startSample(const SampleMapping& mapping, int note, int velo
     voice->age = nextVoiceAge_++;
     voice->note = note;
     voice->outputOffset = mapping.outputOffset;
+    voice->outputChannels = mapping.outputChannels;
+    voice->pan = mapping.pan;
     voice->position = 0.0;
     voice->sourceRateRatio = mapping.sample->sampleRate / sampleRate_;
     voice->velocityGain = static_cast<float>(velocity) / 127.0f;

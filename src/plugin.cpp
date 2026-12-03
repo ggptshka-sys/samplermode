@@ -455,10 +455,10 @@ using namespace Steinberg::Vst;
 BEGIN_FACTORY_DEF("SamplerMode", "https://github.com/ggptshka-sys/samplermode", "")
 DEF_CLASS2(INLINE_UID(0x4A3B2C10, 0x7E8F4A61, 0xB21F93D4, 0x56C0A811),
            PClassInfo::kManyInstances, kVstAudioEffectClass, "SamplerMode",
-           Vst::kDistributable, "Instrument|Sampler", "1.0.0", kVstVersionString,
+           Vst::kDistributable, "Instrument|Sampler", "1.1.0", kVstVersionString,
            samplermode::SamplerProcessor::createInstance)
 DEF_CLASS2(INLINE_UID(0x5B4C3D21, 0x8F904B72, 0xC320A4E5, 0x67D1B922),
            PClassInfo::kManyInstances, kVstComponentControllerClass, "SamplerMode Controller",
-           0, "", "1.0.0", kVstVersionString,
+           0, "", "1.1.0", kVstVersionString,
            samplermode::SamplerPlugin::createInstance)
 END_FACTORY

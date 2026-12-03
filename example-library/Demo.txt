@@ -1,7 +1,22 @@
 # Нота 60: обычный звук на нажатие и короткий звук на отпускание.
-File name:060_C_down_1.wav=but0 not060 vel000-127 vol-06db mut000 out1/2
-File name:060_C_down_2.wav=but1 not060 vel000-127 vol-18db mut000 out1/2
+File name:060_C_down_1.wav=but0 not060 vel000-127 rr1 vol-06db pan0 mut000 out1/2
+File name:060_C_down_2.wav=but1 not060 vel000-127 rr1 vol-18db pan0 mut000 out1/2
 
 # Нота 61 (закрытый хэт) глушит ноту 62 (открытый хэт).
-File name:061_closed_hat.wav=but0 not061 vel000-127 vol-09db mut062 out1/2
-File name:062_open_hat.wav=but0 not062 vel000-127 vol-09db mut000 out1/2
+File name:061_closed_hat.wav=but0 not061 vel000-127 rr1 vol-09db pan0 mut062 out1/2
+File name:062_open_hat.wav=but0 not062 vel000-127 rr1 vol-09db pan0 mut000 out1/2
+
+# Нота 36: четыре семпла Round Robin из подпапки Samples/Kick.
+File name:Kick/Kick 1.wav=but0 not036 vel000-127 rr1 vol-06db pan0 mut000 out1/2
+File name:Kick/Kick 2.wav=but0 not036 vel000-127 rr2 vol-06db pan0 mut000 out1/2
+File name:Kick/Kick 3.wav=but0 not036 vel000-127 rr3 vol-06db pan0 mut000 out1/2
+File name:Kick/Kick 4.wav=but0 not036 vel000-127 rr4 vol-06db pan0 mut000 out1/2
+
+# Нота 38: два двухслойных варианта (1+2, затем 3+4).
+File name:Kick/Kick 1.wav=but0 not038 vel000-127 rr1 vol-09db pan-25 mut000 out1/2
+File name:Kick/Kick 2.wav=but0 not038 vel000-127 rr1 vol-09db pan+25 mut000 out1/2
+File name:Kick/Kick 3.wav=but0 not038 vel000-127 rr2 vol-09db pan-25 mut000 out1/2
+File name:Kick/Kick 4.wav=but0 not038 vel000-127 rr2 vol-09db pan+25 mut000 out1/2
+
+# Нота 39: моновывод в канал 1, панорама не применяется.
+File name:060_C_down_1.wav=but0 not039 vel000-127 rr1 vol-06db pan0 mut000 out1

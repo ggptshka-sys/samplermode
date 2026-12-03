@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
-$CurrentVersion = [version]'1.0.0'
+$CurrentVersion = [version]'1.1.0'
 $Repository = 'ggptshka-sys/samplermode'
 
 try {

@@ -1,4 +1,4 @@
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppName "SamplerMode"
 #define MyAppPublisher "SamplerMode"
 #define MyAppURL "https://github.com/ggptshka-sys/samplermode"
@@ -24,11 +24,14 @@ CloseApplications=no
 RestartApplications=no
 UninstallDisplayName={#MyAppName}
 
+[InstallDelete]
+Type: files; Name: "{autopf}\VST Plugins\sampler.dll"
+
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Files]
-Source: "build\package\sampler.dll"; DestDir: "{autopf}\VST Plugins"; Flags: ignoreversion
+Source: "build\package\sampler.dll"; DestDir: "{autopf}\VSTPlugins"; Flags: ignoreversion
 Source: "build\package\sampler.dll"; DestDir: "{autopf}\Common Files\VST3"; DestName: "sampler.vst3"; Flags: ignoreversion
 Source: "build\package\sampler-diagnostic.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Update.cmd"; DestDir: "{app}"; Flags: ignoreversion
